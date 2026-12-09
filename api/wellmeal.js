@@ -229,6 +229,9 @@ function createHandler({ env=process.env, database, recognizePhoto=recognize }={
     } catch (error) {
       const known = error instanceof APIError;
       if (known && error.status === 429) res.setHeader('Retry-After','3600');
+      if (known && error.code === 'MODEL_UNAVAILABLE' && Number.isInteger(error.providerStatus)) {
+        console.warn('WellMeal model rejected',requestId,error.providerStatus,error.providerCode);
+      }
       // Never log credentials, photo bodies, provider responses or user food data.
       if (!known) console.error('WellMeal request failed',requestId);
       return res.status(known ? error.status : 500).json({error:{code:known ? error.code : 'INTERNAL_ERROR',message:known ? error.message : 'The request could not be completed.',requestId}});
@@ -259,7 +262,19 @@ async function recognize(image, env, fetcher=fetch) {
       body:JSON.stringify({ model:config.model, stream:false, enable_thinking:false, max_tokens:1400, response_format:{type:'json_object'},
         messages:[{role:'system',content:prompt},{role:'user',content:[{type:'text',text:'Estimate this meal. Return JSON.'},{type:'image_url',image_url:{url:`data:image/jpeg;base64,${image}`}}]}] }) });
   } catch { throw new APIError(504, 'MODEL_TIMEOUT', 'Photo recognition timed out. Try again or enter it manually.'); }
-  if (!response.ok) throw new APIError(503, 'MODEL_UNAVAILABLE', 'Photo recognition is temporarily unavailable. Try again later or enter it manually.');
+  if (!response.ok) {
+    const error = new APIError(503, 'MODEL_UNAVAILABLE', 'Photo recognition is temporarily unavailable. Try again later or enter it manually.');
+    // Fixed diagnostic labels only: never log arbitrary upstream text, headers,
+    // credentials, images or model output, even if echoed by an error response.
+    const detail = await response.json().catch(() => null);
+    const code = detail?.error?.code ?? detail?.code;
+    const allowedCodes = ['InvalidApiKey','InvalidParameter','InvalidParameterValue','InvalidParameter.UnsupportedModel',
+      'ModelNotFound','model_not_found','invalid_api_key','invalid_request_error','AccessDenied','Unauthorized',
+      'Arrearage','InsufficientBalance','Throttling','Throttling.RateQuota','Throttling.AllocationQuota','DataInspectionFailed'];
+    error.providerStatus = response.status;
+    error.providerCode = allowedCodes.includes(code) ? code : 'OTHER';
+    throw error;
+  }
   let json;
   try { json = await response.json(); } catch { throw new APIError(502, 'INVALID_MODEL_RESULT', 'The food estimate could not be read.'); }
   if (json.choices?.[0]?.finish_reason !== 'stop') throw new APIError(502, 'INVALID_MODEL_RESULT', 'The food estimate was incomplete. Try again or enter it manually.');
