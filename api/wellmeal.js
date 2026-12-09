@@ -99,7 +99,9 @@ module.exports = { APIError, hash, uuid, credential, bearer, equalDigest, rateKe
 const { APIError } = require('./core.cjs');
 function createDatabase(env, fetcher = fetch) {
   let base;
-  try { base = new URL(env.SUPABASE_URL); } catch {}
+  // Soulora's existing feedback deployment also accepts the REST endpoint.
+  // Normalize this shared setting without changing the existing website env.
+  try { base = new URL(env.SUPABASE_URL.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/i, '')); } catch {}
   if (!base || base.protocol !== 'https:' || base.pathname !== '/' || base.search || base.hash || base.username || base.password || !env.SUPABASE_SERVICE_ROLE_KEY) {
     throw new APIError(503, 'SERVICE_NOT_CONFIGURED', 'Device services are not configured yet.');
   }
